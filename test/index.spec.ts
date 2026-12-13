@@ -11,6 +11,7 @@ import {
   ZOD_ERROR_NAMES,
   fromZodError,
   isZodError,
+  sanitizeZodIssue,
 } from "../src";
 
 // One failing parse per Zod build and subpath an app may use.
@@ -43,7 +44,9 @@ describe("@wthek/zod-transformer", () => {
       expect(kitError?.statusCode).toBe(400);
       expect(kitError?.message).toBe("Zod Validation Failed");
       const { issues } = kitError?.details as { issues: unknown[] };
-      expect(issues).toBe((zodError as { issues: unknown[] }).issues);
+      expect(issues).toEqual(
+        (zodError as { issues: unknown[] }).issues.map(sanitizeZodIssue),
+      );
       expect(issues[0]).toMatchObject({ path: ["email"] });
     });
 

@@ -29,7 +29,7 @@ _Built for projects using [`http-error-kit`][http-error-kit], this utility trans
 - **Framework-Agnostic** – Works with any HTTP server: Express, Fastify, Hapi, Koa, NestJS, etc.
 - **Every Zod build** – Zod 3, Zod 4, Zod Mini and the `zod/v3`, `zod/v4` and `zod/v4/core` subpaths, from ES modules and CommonJS.
 - **Dual Conversion APIs** – Use `KitZodTransformer` (throwing) or `fromZodError` (non-throwing).
-- **Preserves Zod Issues** – Keeps raw `ZodIssue[]` details attached to the error.
+- **Safe Zod Issues** – Keeps Zod's issue shape in `details.issues`, without the request's values (no `input`, `received` or unrecognized key names), and safe to send as JSON.
 - **Configurable Options** – Customize the error message and HTTP status code (e.g. 422 Unprocessable Entity).
 - **Formatter-Friendly** – Customize output using `KitHttpErrorConfig.configureFormatter`.
 - **Composable** – Pairs seamlessly with `@wthek/*-middleware` extensions.
@@ -40,6 +40,7 @@ _Built for projects using [`http-error-kit`][http-error-kit], this utility trans
 - [Usage](#usage)
 - [Options](#options)
 - [Supported Zod Versions](#supported-zod-versions)
+- [Issue Details](#issue-details)
 - [Migrating from 1.x](#migrating-from-1x)
 - [AI Agent Integration](#ai-agent-integration)
 - [Explore More WTHek Extensions](#explore-more-wthek-extensions)
@@ -123,7 +124,34 @@ Zod errors are recognised by their shape (`name` is `ZodError` or `$ZodError`, a
 | Zod 3 (`zod` 3.22+, `zod/v3`)           | Yes        |
 | ES modules and CommonJS builds of each  | Yes        |
 
-The issues are passed on as Zod made them, as `details.issues`. Zod 4 includes the input value in an issue only when you ask for it with `reportInput`.
+## Issue Details
+
+Each issue in `details.issues` keeps Zod's shape: its `code`, `path` and `message`, plus the fields that come from your schema (`expected`, `origin`, `minimum`, `maximum`, `inclusive`, `format`, `values`, `options`, ...) and the `params` you passed to `refine()`:
+
+```json
+{
+  "code": "too_small",
+  "path": ["age"],
+  "origin": "number",
+  "minimum": 18,
+  "inclusive": true,
+  "message": "Too small: expected number to be >=18"
+}
+```
+
+Fields in which Zod copies the request are left out, so an error response never echoes what the client sent:
+
+| Left out                 | Where Zod puts it                                                        |
+| :----------------------- | :----------------------------------------------------------------------- |
+| `input`                  | Zod 4, when `reportInput` is on: the rejected value                      |
+| `received`               | Zod 3: the rejected value of `invalid_literal` and `invalid_enum_value`  |
+| `keys`                   | `unrecognized_keys`: the key names the client sent                       |
+| `errors` / `unionErrors` | `invalid_union`: every branch's issues                                   |
+| `pattern`                | Zod 4 `invalid_format`: the schema's regex (the message still states it) |
+
+Two default messages also contain the request's values; that part is cut: `Unrecognized key: "x"` becomes `Unrecognized key`, and Zod 3's `Invalid enum value. Expected 'a' | 'b', received 'x'` becomes `Invalid enum value. Expected 'a' | 'b'`. Your own messages are sent as you wrote them, so do not put the value in them. A BigInt limit (`z.bigint().min(5n)`) is sent as a string (`"5"`): `JSON.stringify` cannot send a BigInt.
+
+The full issues stay on the original `ZodError` for your logs. `sanitizeZodIssue()` is exported if you build responses yourself.
 
 ### With Express / Fastify / NestJS
 
@@ -155,8 +183,10 @@ KitHttpErrorConfig.configureFormatter(
 ## Migrating from 1.x
 
 - **More Zod builds are recognised.** 1.x checked `instanceof ZodError` against the copy of Zod it imported itself, so errors from Zod 3, `zod/v3` or `zod/mini` (or another copy of Zod) were not recognised and reached your error handler as unknown errors, usually a `500`. 2.0 recognises all of them.
+- **Issues no longer echo the request (security).** 1.x put Zod's issues in `details.issues` as they were, so with Zod 4's `reportInput` the rejected values (a password, for example) went back to the client, and `unrecognized_keys` sent back the keys it received. 2.0 leaves out `input`, `received`, `keys`, nested union issues and format patterns, and cuts the request's values from two default messages (see [Issue Details](#issue-details)). Code that read those fields from the response should read them from the `ZodError` instead.
+- **BigInt limits are sent as strings.** In 1.x a failing `z.bigint().min(5n)` put the BigInt `5n` in the issue; `JSON.stringify` cannot send it, so the middleware answered with the framework's own error page instead of the kit's format. 2.0 sends `"5"`.
 - **Requires `http-error-kit` 2.x**, as a peer dependency.
-- New exports: `isZodError()`, `ZOD_ERROR_NAMES`, and the `IZodErrorLike` type.
+- New exports: `isZodError()`, `sanitizeZodIssue()`, `ZOD_ERROR_NAMES`, and the `IKitZodIssue` and `IZodErrorLike` types.
 
 ## AI Agent Integration
 

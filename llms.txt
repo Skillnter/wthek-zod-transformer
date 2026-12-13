@@ -37,11 +37,14 @@ if (!result.success) throw fromZodError(result.error, { statusCode: 422 });
 - `fromZodError(error, options?)`: `KitHttpError` or `null`. Options: `message` (default "Zod Validation Failed"), `statusCode` (default 400).
 - `KitZodTransformer(error, options?)`: throws the `KitHttpError`, or rethrows `error` unchanged.
 - `isZodError(error)`: type guard for any Zod build.
+- `sanitizeZodIssue(issue)`: the issue as sent in `details.issues` (type `IKitZodIssue`).
 - `ZOD_ERROR_NAMES`: `["ZodError", "$ZodError"]`.
 
 ## Changes in 2.0
 
 - Recognises Zod 3, `zod/v3`, `zod/mini` and other copies of Zod (1.x used `instanceof` and missed them, so they became 500s).
+- Issues keep Zod's shape but never echo the request: `input`, `received`, unrecognized `keys`, nested union issues and format `pattern` are left out, and the values are cut from the default `unrecognized_keys` and Zod 3 `invalid_enum_value` messages. Custom messages and `params` are kept as written.
+- BigInt limits are sent as strings (1.x put a BigInt in the body, which `JSON.stringify` cannot send).
 - Requires `http-error-kit` 2.x.
 
 ## Safety Rules for AI Agents
@@ -49,4 +52,4 @@ if (!result.success) throw fromZodError(result.error, { statusCode: 422 });
 1. Wrap `schema.parse()` in `try ... catch` and call `KitZodTransformer(err)`.
 2. With `safeParse()`, `throw fromZodError(result.error)` when `!result.success`.
 3. Let a `@wthek/*-middleware` send the error; do not hand-build validation responses.
-4. Do not enable Zod's `reportInput` for data that should not be echoed back to the client.
+4. Do not put the rejected value in custom messages or `params`: those are sent as written. (`input` from `reportInput` is never sent.)
