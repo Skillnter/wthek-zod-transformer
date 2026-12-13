@@ -1,81 +1,102 @@
 import { KitHttpError } from "http-error-kit";
-import { KitZodTransformer, fromZodError } from "../src";
-import { z, ZodError } from "zod";
 import { UNPROCESSABLE_ENTITY } from "http-response-status-code";
+import * as z4 from "zod";
+import * as zMini from "zod/mini";
+import * as zV3 from "zod/v3";
+import * as zCore from "zod/v4/core";
+import * as z3 from "zod3";
+import * as z3v4 from "zod3/v4";
+import {
+  KitZodTransformer,
+  ZOD_ERROR_NAMES,
+  fromZodError,
+  isZodError,
+} from "../src";
 
-describe("KitZodTransformer", () => {
-    const sampleZodError = z
-        .object({ username: z.string() })
-        .safeParse({ username: 123 }).error!;
+// One failing parse per Zod build and subpath an app may use.
+const zodErrors: Record<string, unknown> = {
+  "zod 4": z4.object({ email: z4.string() }).safeParse({ email: 1 }).error,
+  "zod/mini": zMini.object({ email: zMini.string() }).safeParse({ email: 1 })
+    .error,
+  "zod/v3 (in zod 4)": zV3
+    .object({ email: zV3.string() })
+    .safeParse({ email: 1 }).error,
+  "zod/v4/core": (() => {
+    try {
+      zCore.parse(zMini.object({ email: zMini.string() }), { email: 1 });
+    } catch (error) {
+      return error;
+    }
+  })(),
+  "zod 3": z3.object({ email: z3.string() }).safeParse({ email: 1 }).error,
+  "zod/v4 (in zod 3.25)": z3v4
+    .object({ email: z3v4.string() })
+    .safeParse({ email: 1 }).error,
+};
 
-    it("should throw KitHttpError when provided error is ZodError", () => {
-        expect(() => KitZodTransformer(sampleZodError)).toThrow(KitHttpError);
+describe("@wthek/zod-transformer", () => {
+  describe.each(Object.entries(zodErrors))("%s", (_name, zodError) => {
+    it("is recognised and converted to a 400 with the issues", () => {
+      expect(isZodError(zodError)).toBe(true);
+      const kitError = fromZodError(zodError);
+      expect(kitError).toBeInstanceOf(KitHttpError);
+      expect(kitError?.statusCode).toBe(400);
+      expect(kitError?.message).toBe("Zod Validation Failed");
+      const { issues } = kitError?.details as { issues: unknown[] };
+      expect(issues).toBe((zodError as { issues: unknown[] }).issues);
+      expect(issues[0]).toMatchObject({ path: ["email"] });
     });
 
-    it("should throw KitHttpError with default message and status code", () => {
-        try {
-            KitZodTransformer(sampleZodError);
-        } catch (err: any) {
-            expect(err).toBeInstanceOf(KitHttpError);
-            expect(err.message).toBe("Zod Validation Failed");
-            expect(err.getInputs()?.statusCode).toBe(400);
-            expect((err.details as any)?.issues).toEqual(sampleZodError.issues);
-        }
+    it("is thrown as a KitHttpError by KitZodTransformer", () => {
+      expect(() => KitZodTransformer(zodError)).toThrow(KitHttpError);
     });
+  });
 
-    it("should respect custom message and status code options when throwing", () => {
-        try {
-            KitZodTransformer(sampleZodError, {
-                message: "Custom Validation Error",
-                statusCode: UNPROCESSABLE_ENTITY,
-            });
-        } catch (err: any) {
-            expect(err).toBeInstanceOf(KitHttpError);
-            expect(err.message).toBe("Custom Validation Error");
-            expect(err.getInputs()?.statusCode).toBe(422);
-        }
+  it("covers both names Zod uses", () => {
+    expect(
+      Array.from(
+        new Set(
+          Object.values(zodErrors).map((e) => (e as { name: string }).name),
+        ),
+      ).sort(),
+    ).toEqual([...ZOD_ERROR_NAMES].sort());
+  });
+
+  it("respects a custom message and status", () => {
+    const kitError = fromZodError(zodErrors["zod 4"], {
+      message: "Input validation error",
+      statusCode: UNPROCESSABLE_ENTITY,
     });
+    expect(kitError?.message).toBe("Input validation error");
+    expect(kitError?.statusCode).toBe(422);
 
-    it("should throw original error when error is not a ZodError", () => {
-        const regularError = new Error("Standard runtime error");
-        expect(() => KitZodTransformer(regularError)).toThrow(regularError);
-    });
+    try {
+      KitZodTransformer(zodErrors["zod 3"], { statusCode: 422 });
+    } catch (error) {
+      expect((error as KitHttpError).statusCode).toBe(422);
+    }
+  });
 
-    it("should rethrow non-error values unchanged", () => {
-        expect(() => KitZodTransformer("string error")).toThrow("string error");
-    });
-});
+  it("returns null for anything that is not a Zod error", () => {
+    const notZod: unknown[] = [
+      new Error("Generic error"),
+      null,
+      undefined,
+      "ZodError",
+      { name: "ZodError" },
+      { name: "ZodError", issues: "not an array" },
+      { name: "ValiError", issues: [] },
+      { name: 1, issues: [] },
+    ];
+    for (const value of notZod) {
+      expect(isZodError(value)).toBe(false);
+      expect(fromZodError(value)).toBeNull();
+    }
+  });
 
-describe("fromZodError", () => {
-    const sampleZodError = z
-        .object({ email: z.string() })
-        .safeParse({ email: 123 }).error!;
-
-    it("should return KitHttpError when error is a ZodError", () => {
-        const result = fromZodError(sampleZodError);
-        expect(result).toBeInstanceOf(KitHttpError);
-        expect(result?.message).toBe("Zod Validation Failed");
-        expect(result?.getInputs()?.statusCode).toBe(400);
-        expect((result?.details as any)?.issues).toEqual(sampleZodError.issues);
-    });
-
-    it("should respect custom options for message and status code", () => {
-        const result = fromZodError(sampleZodError, {
-            message: "Input validation error",
-            statusCode: UNPROCESSABLE_ENTITY,
-        });
-        expect(result).toBeInstanceOf(KitHttpError);
-        expect(result?.message).toBe("Input validation error");
-        expect(result?.getInputs()?.statusCode).toBe(422);
-    });
-
-    it("should return null when error is a standard Error", () => {
-        const result = fromZodError(new Error("Generic error"));
-        expect(result).toBeNull();
-    });
-
-    it("should return null when error is null or undefined", () => {
-        expect(fromZodError(null)).toBeNull();
-        expect(fromZodError(undefined)).toBeNull();
-    });
+  it("rethrows anything that is not a Zod error unchanged", () => {
+    const regularError = new Error("Standard runtime error");
+    expect(() => KitZodTransformer(regularError)).toThrow(regularError);
+    expect(() => KitZodTransformer("string error")).toThrow("string error");
+  });
 });
