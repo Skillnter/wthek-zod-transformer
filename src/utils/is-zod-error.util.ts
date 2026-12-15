@@ -21,7 +21,7 @@ export function isZodError(error: unknown): error is IZodErrorLike {
   const { name, issues } = error as { name?: unknown; issues?: unknown };
   return (
     typeof name === "string" &&
-    ZOD_ERROR_NAMES.indexOf(name) !== -1 &&
+    ZOD_ERROR_NAMES.includes(name) &&
     Array.isArray(issues)
   );
 }

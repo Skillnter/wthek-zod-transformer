@@ -42,11 +42,9 @@ function toJsonSafe(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
   if (Array.isArray(value)) return value.map(toJsonSafe);
   if (isRecord(value) && Object.getPrototypeOf(value) === Object.prototype) {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      out[key] = toJsonSafe(item);
-    }
-    return out;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, toJsonSafe(item)]),
+    );
   }
   return value;
 }
@@ -105,11 +103,11 @@ export function sanitizeZodIssue(issue: unknown): IKitZodIssue {
       : [],
     message: safeMessage(record),
   };
-  const fields = out as unknown as Record<string, unknown>;
+  const values = new Map(Object.entries(record));
+  const kept: [string, unknown][] = [];
   for (const field of KEPT_FIELDS) {
-    if (record[field] !== undefined) {
-      fields[field] = toJsonSafe(record[field]);
-    }
+    const value = values.get(field);
+    if (value !== undefined) kept.push([field, toJsonSafe(value)]);
   }
-  return out;
+  return Object.assign(out, Object.fromEntries(kept));
 }
